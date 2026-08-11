@@ -5,7 +5,7 @@ import paho.mqtt.client as mqtt
 import ssl
 import time
 import json
-#from datetime import datetime
+from datetime import datetime
 
 import os
 from dotenv import load_dotenv
@@ -61,7 +61,7 @@ def on_disconnect_iot(client, userdata, reason_code, properties):
             time.sleep(2)
 
     logger.error("Reconnect failed, exiting so container can restart")
-    sys.exit(1)
+    os._exit(1)
 
 def send_values_to_iotopen(client, userdata, msg):
     z2m_values = json.loads(msg.payload.decode())
@@ -78,32 +78,35 @@ def decode_incomming(client, userdata, msg):
     device_exists=iot_create_device(device_info)
     device_id=int(device_exists.get('id'))
 
+    iot_create_function("heartbeat", device_info, device_id)
+    client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{device_info.get("device_name")}/heartbeat',json.dumps(iot_open_value()))
+
     if device.get("line_periodic_data")!=None:
         for line in device.get("line_periodic_data"):
             logger.debug(f'{line}')
-            iot_create_function('in',device_info, line, device_id)
-            iot_create_function('out',device_info, line, device_id)
+            iot_create_function_line('in',device_info, line, device_id)
+            iot_create_function_line('out',device_info, line, device_id)
             client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/in',json.dumps(iot_open_value(line.get("in"))))
             client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/out',json.dumps(iot_open_value(line.get("out"))))
             if line.get("children_in")!=None:
-                iot_create_function('children_in',device_info, line, device_id)
+                iot_create_function_line('children_in',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_in',json.dumps(iot_open_value(line.get("children_in"))))
             if line.get("children_out")!=None:
-                iot_create_function('children_out',device_info, line, device_id)
+                iot_create_function_line('children_out',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_out',json.dumps(iot_open_value(line.get("children_out"))))
     if device.get("line_total_data")!=None:
         for line in device.get("line_total_data"):
             if line.get("in_counted")!=None:
-                iot_create_function('in_counted',device_info, line, device_id)
+                iot_create_function_line('in_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/in_counted',json.dumps(iot_open_value(line.get("in_counted"))))
             if line.get("out_counted")!=None:
-                iot_create_function('out_counted',device_info, line, device_id)
+                iot_create_function_line('out_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/out_counted',json.dumps(iot_open_value(line.get("out_counted"))))           
             if line.get("children_in_counted")!=None:
-                iot_create_function('children_in_counted',device_info, line, device_id)
+                iot_create_function_line('children_in_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_in_counted',json.dumps(iot_open_value(line.get("children_in_counted"))))
             if line.get("children_out_counted")!=None:
-                iot_create_function('children_out_counted',device_info, line, device_id)
+                iot_create_function_line('children_out_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_out_counted',json.dumps(iot_open_value(line.get("children_out_counted"))))           
                 
 
@@ -138,7 +141,7 @@ def iot_create_device(device_info):
         return iot_devicexists[0]
 
 
-def iot_create_function(function_name, device, line, device_id):
+def iot_create_function_line(function_name, device, line, device_id):
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json"
@@ -152,6 +155,31 @@ def iot_create_function(function_name, device, line, device_id):
             "topic_read": topic_read,
             "device_id": f'{device_id}',
             "line_uuid": f'{line.get("line_uuid")}' 
+        }
+    }
+
+    iot_functionexists = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?topic_read={topic_read}', headers=headers, auth=login)
+
+    if iot_functionexists.json()==[]:
+        result = requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}", headers=headers, auth=login, data=json.dumps(payload) ).json()
+        return result
+    else:
+        return iot_functionexists
+
+
+def iot_create_function(function_name, device, device_id):
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+    }
+    topic_read = f'obj/eth/{device.get("device_name")}/{function_name}'
+    payload = {
+        "installation_id": Config.IOTOPEN_INSTALLATION_ID,
+        "type": 'counter',
+        "meta": {
+            "name": f'{device.get("device_name")}-{function_name}',
+            "topic_read": topic_read,
+            "device_id": f'{device_id}'
         }
     }
 
