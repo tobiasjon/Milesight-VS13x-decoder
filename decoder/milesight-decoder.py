@@ -15,7 +15,7 @@ import sys
 import threading
 
 #Milesight decoder
-__version__ = "0.11.0"
+__version__ = "0.11.1"
 
 
 #Only read local .env file for debug. remove when done and use OS environtment inside docker
@@ -78,8 +78,8 @@ def decode_incomming(client, userdata, msg):
     device_exists=iot_create_device(device_info)
     device_id=int(device_exists.get('id'))
 
-    iot_create_function("heartbeat", device_info, device_id)
-    client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{device_info.get("device_name")}/heartbeat',json.dumps(iot_open_value()))
+    #iot_create_function("heartbeat", device_info, device_id)
+    #client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{device_info.get("device_name")}/heartbeat',json.dumps(iot_open_value()))
 
     if device.get("line_periodic_data")!=None:
         for line in device.get("line_periodic_data"):
