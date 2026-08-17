@@ -15,7 +15,7 @@ import sys
 import threading
 
 #Milesight decoder
-__version__ = "0.11.1"
+__version__ = "0.2.0"
 
 
 #Only read local .env file for debug. remove when done and use OS environtment inside docker
@@ -31,7 +31,7 @@ class Config:
     IOTOPEN_BASEURL = os.getenv("IOTOPEN_BASEURL")
     IOTOPEN_MQTT_CLIENT_NAME = os.getenv("IOTOPEN_MQTT_CLIENT_NAME", "milesightdecoder")
 
-
+  
 
 def heartbeat():
     while True:
@@ -70,43 +70,74 @@ def send_values_to_iotopen(client, userdata, msg):
         logger.debug(f'{z2m_key}={z2m_value}')
         client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/z2m/{msg.topic.split("/")[1]}/{z2m_key}',json.dumps(iot_open_value(z2m_value)))
 
-def decode_incomming(client, userdata, msg):
-    device = json.loads(msg.payload)
-    logger.info(f'{device}')
-    device_info=device.get("device_info", {})
+# find device from cache
+def find_device_fromcache(device_mac):
+    return device_list.get(device_mac)
 
+def create_device(device_mac):
+    device=find_device_fromcache(device_mac)
+    if device!=None: 
+        print("cache hit")
+        return device
+
+    iot_device = requests.get(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}?mac_address={device_mac}", auth=login).json()
+    if iot_device[0]!=None:
+        iot_functions = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?device_id={iot_device[0].get("id")}', auth=login).json()
+        device={}
+        device['id']=iot_device[0].get("id")
+        device['functions'] = iot_functions
+        device['device_info'] = iot_device[0]
+
+        device_list[device_mac]=device
+        print("not in cache")
+        return device
+    else:
+        #ersätt med att skapa upp enheten och funktionerna i iot-open
+        return None
+
+
+
+def decode_incomming(client, userdata, msg):
+    rawdevice = json.loads(msg.payload)
+    
+    logger.info(f'{rawdevice}')
+    device_info=rawdevice.get("device_info", {})
+    #device=find_device_fromcache(device_info.get("device_mac"))
+
+    device=create_device(device_info.get("device_mac"))
     device_exists=iot_create_device(device_info)
-    device_id=int(device_exists.get('id'))
+    device_id=int(device.get('id'))
 
     #iot_create_function("heartbeat", device_info, device_id)
     #client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{device_info.get("device_name")}/heartbeat',json.dumps(iot_open_value()))
 
-    if device.get("line_periodic_data")!=None:
-        for line in device.get("line_periodic_data"):
+    if rawdevice.get("line_periodic_data")!=None:
+        for line in rawdevice.get("line_periodic_data"):
             logger.debug(f'{line}')
-            iot_create_function_line('in',device_info, line, device_id)
-            iot_create_function_line('out',device_info, line, device_id)
+
+            #iot_create_function_line('in',device_info, line, device_id)
+            #iot_create_function_line('out',device_info, line, device_id)
             client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/in',json.dumps(iot_open_value(line.get("in"))))
             client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/out',json.dumps(iot_open_value(line.get("out"))))
             if line.get("children_in")!=None:
-                iot_create_function_line('children_in',device_info, line, device_id)
+            #    iot_create_function_line('children_in',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_in',json.dumps(iot_open_value(line.get("children_in"))))
             if line.get("children_out")!=None:
-                iot_create_function_line('children_out',device_info, line, device_id)
+            #    iot_create_function_line('children_out',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_out',json.dumps(iot_open_value(line.get("children_out"))))
-    if device.get("line_total_data")!=None:
-        for line in device.get("line_total_data"):
+    if rawdevice.get("line_total_data")!=None:
+        for line in rawdevice.get("line_total_data"):
             if line.get("in_counted")!=None:
-                iot_create_function_line('in_counted',device_info, line, device_id)
+            #    iot_create_function_line('in_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/in_counted',json.dumps(iot_open_value(line.get("in_counted"))))
             if line.get("out_counted")!=None:
-                iot_create_function_line('out_counted',device_info, line, device_id)
+            #    iot_create_function_line('out_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/out_counted',json.dumps(iot_open_value(line.get("out_counted"))))           
             if line.get("children_in_counted")!=None:
-                iot_create_function_line('children_in_counted',device_info, line, device_id)
+            #    iot_create_function_line('children_in_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_in_counted',json.dumps(iot_open_value(line.get("children_in_counted"))))
             if line.get("children_out_counted")!=None:
-                iot_create_function_line('children_out_counted',device_info, line, device_id)
+            #    iot_create_function_line('children_out_counted',device_info, line, device_id)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_out_counted',json.dumps(iot_open_value(line.get("children_out_counted"))))           
                 
 
@@ -127,7 +158,7 @@ def iot_create_device(device_info):
             "hardware_version": f'{device_info.get("hardware_version")}'
         }
     }
- 
+    #if devicelist[device_info.get('device_mac')]:
     iot_devicexists = requests.get(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}?mac_address={device_info.get('device_mac')}", headers=headers, auth=login,).json()
    
     if iot_devicexists==[]:
@@ -215,7 +246,9 @@ def iot_open_value(value, timestamp=None):
 
 def main():
     global login, logger, client_iot, running
-    
+    global device_list
+    device_list={}
+
     logging.Formatter.converter = time.localtime
     logging.basicConfig(
         level=logging.INFO,
