@@ -5,7 +5,7 @@ import paho.mqtt.client as mqtt
 import ssl
 import time
 import json
-from datetime import datetime
+#from datetime import datetime
 
 import os
 from dotenv import load_dotenv
@@ -15,8 +15,8 @@ import sys
 import threading
 
 #Milesight decoder
-__version__ = "0.2.1"
-
+__version__ = "0.2.2"
+running = True
 
 #Only read local .env file for debug. remove when done and use OS environtment inside docker
 load_dotenv()
@@ -39,9 +39,11 @@ def heartbeat():
         time.sleep(300)
 
 def handle_signal(sig, frame):
+    global running  # Add this line
     logger.info("Shutdown signal received")
     running = False
     sys.exit(0)
+
 
 
 def on_connect_iot(client, userdata, flags, reason_code, properties):
@@ -63,13 +65,6 @@ def on_disconnect_iot(client, userdata, reason_code, properties):
     logger.error("Reconnect failed, exiting so container can restart")
     os._exit(1)
 
-def send_values_to_iotopen(client, userdata, msg):
-    z2m_values = json.loads(msg.payload.decode())
-    logger.info(f'Device updated: {msg.topic}')    
-    for z2m_key, z2m_value in z2m_values.items(): 
-        logger.debug(f'{z2m_key}={z2m_value}')
-        client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/z2m/{msg.topic.split("/")[1]}/{z2m_key}',json.dumps(iot_open_value(z2m_value)))
-
 # find device from cache
 def find_device_fromcache(device_mac):
     return device_list.get(device_mac)
@@ -77,19 +72,19 @@ def find_device_fromcache(device_mac):
 def create_device(device_mac):
     device=find_device_fromcache(device_mac)
     if device!=None: 
-        print("cache hit")
+        logger.debug("cache hit")
         return device
 
-    iot_devices = requests.get(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}?mac_address={device_mac}", auth=login).json()
+    iot_devices = requests.get(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}?mac_address={device_mac}", auth=login, timeout=10).json()
     for iot_device in iot_devices:
-        iot_functions = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?device_id={iot_device.get("id")}', auth=login).json()
+        iot_functions = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?device_id={iot_device.get("id")}', auth=login, timeout=10).json()
         device={}
         device['id']=iot_device.get("id")
         device['iotopen_functions'] = iot_functions
         device['iotopen_device'] = iot_device
 
         device_list[device_mac]=device
-        print("not in cache")
+        logger.debug("not in cache")
         return device
 
     
@@ -100,14 +95,14 @@ def create_device(device_mac):
             "mac_address": f'{device_mac}'
         }
     }
-    result = requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}", auth=login, data=json.dumps(payload)).json()
+    result = requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}", auth=login, data=json.dumps(payload), timeout=10).json()
     device={}
     device["id"]=result.get('id')
     device['iotopen_functions']=[]
     device["iotopen_device"]=result
     device_list[device_mac]=device
  
-    print(f'created: {result}')
+    logger.info(f'created: {device}')
     #ersätt med att skapa upp enheten och funktionerna i iot-open
     return device
 
@@ -119,16 +114,16 @@ def update_device_meta(device, metakey, metavalue):
         current_meta=""
         if iotopen_device_meta: 
             current_meta=iotopen_device_meta.get(metakey)
-            print(f'current meta: {current_meta}')
+            #print(f'current meta: {current_meta}')
         if current_meta!=metavalue:
             payload = {
                 "value": metavalue
             }
-            result = requests.put(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}/{device_id}/meta/{metakey}?create_missing=true" , auth=login, data=json.dumps(payload)).json()
-            print(f'updated: {result}')
+            result = requests.put(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}/{device_id}/meta/{metakey}?create_missing=true" , auth=login, data=json.dumps(payload), timeout=10).json()
+            logger.debug(f'updated: {result}')
             return 1
         else:
-            print("meta correct")
+            logger.debug("meta correct")
             return 0    
     else:
         return 0
@@ -178,42 +173,12 @@ def decode_incomming(client, userdata, msg):
             if line.get("children_out_counted")!=None:
                 changes += iot_create_function_line2('children_out_counted',device, line)
                 client_iot.publish(f'{Config.IOTOPEN_CLIENT_ID}/obj/eth/{line.get("line_uuid")}/children_out_counted',json.dumps(iot_open_value(line.get("children_out_counted"))))           
-    # if changed read new version
-    #print(f'changes: {changes}')
 
+    # if changed read new version
     if changes>0:
         device_list.pop(device_info.get("device_mac"))
         device=create_device(device_info.get("device_mac"))                
 
-def iot_create_device(device_info):
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-    }
-    payload = {
-        "installation_id": Config.IOTOPEN_INSTALLATION_ID,
-        "type": 'ethernet',
-        "meta": {
-            "name": f'{device_info.get("device_name")}',
-            "serial_number": f'{device_info.get("device_sn")}',
-            "mac_address": f'{device_info.get("device_mac")}',
-            "ip": f'{device_info.get("ip_address")}',
-            "firmware_version": f'{device_info.get("firmware_version")}',
-            "hardware_version": f'{device_info.get("hardware_version")}'
-        }
-    }
-    #if devicelist[device_info.get('device_mac')]:
-    iot_devicexists = requests.get(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}?mac_address={device_info.get('device_mac')}", headers=headers, auth=login,).json()
-   
-    if iot_devicexists==[]:
-        result = requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}", headers=headers, auth=login, data=json.dumps(payload) )
-        return result.json()
-    else:
-        if iot_devicexists[0]["meta"]["ip"]!=device_info.get("ip_address") or iot_devicexists[0]["meta"]["firmware_version"]!=device_info.get("firmware_version"):
-            logger.info(f"{device_info.get('name')} changed, updating IoT-Open")
-            result = requests.put(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}/{int(iot_devicexists[0]['id'])}", headers=headers, auth=login, data=json.dumps(payload))
-            return result.json()
-        return iot_devicexists[0]
 
 
 def iot_create_function_line2(function_name, device, line):
@@ -234,60 +199,12 @@ def iot_create_function_line2(function_name, device, line):
             "line_uuid": f'{line.get("line_uuid")}' 
         }
     }
-    requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}", auth=login, data=json.dumps(payload) ).json()
+    requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}", auth=login, data=json.dumps(payload), timeout=10 ).json()
     return 1
 
 
 
-def iot_create_function_line(function_name, device, line, device_id):
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-    }
-    topic_read = f'obj/eth/{line.get("line_uuid")}/{function_name}'
-    payload = {
-        "installation_id": Config.IOTOPEN_INSTALLATION_ID,
-        "type": 'counter',
-        "meta": {
-            "name": f'{device.get("device_name")}-{line.get("line_name")}-{function_name}',
-            "topic_read": topic_read,
-            "device_id": f'{device_id}',
-            "line_uuid": f'{line.get("line_uuid")}' 
-        }
-    }
 
-    iot_functionexists = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?topic_read={topic_read}', headers=headers, auth=login)
-
-    if iot_functionexists.json()==[]:
-        result = requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}", headers=headers, auth=login, data=json.dumps(payload) ).json()
-        return result
-    else:
-        return iot_functionexists
-
-
-def iot_create_function(function_name, device, device_id):
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-    }
-    topic_read = f'obj/eth/{device.get("device_name")}/{function_name}'
-    payload = {
-        "installation_id": Config.IOTOPEN_INSTALLATION_ID,
-        "type": 'counter',
-        "meta": {
-            "name": f'{device.get("device_name")}-{function_name}',
-            "topic_read": topic_read,
-            "device_id": f'{device_id}'
-        }
-    }
-
-    iot_functionexists = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?topic_read={topic_read}', headers=headers, auth=login)
-
-    if iot_functionexists.json()==[]:
-        result = requests.post(f"{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}", headers=headers, auth=login, data=json.dumps(payload) ).json()
-        return result
-    else:
-        return iot_functionexists
 
     
 def iot_open_value(value, timestamp=None):
@@ -315,7 +232,7 @@ def main():
     global login, logger, client_iot, running
     global device_list
     device_list={}
-
+    
     logging.Formatter.converter = time.localtime
     logging.basicConfig(
         level=logging.INFO,
@@ -354,7 +271,7 @@ def main():
     client_iot.loop_start()
 
     #Start heartbeat
-    threading.Thread(target=heartbeat, daemon=True).start()
+    #threading.Thread(target=heartbeat, daemon=True).start()
 
     logger.info('Starting loop')
     while True:
