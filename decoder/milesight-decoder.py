@@ -168,6 +168,8 @@ def decode_incomming(client, userdata, msg):
         if not within_measure_window(device['iotopen_device'].get('meta').get('measure_starttime'), device['iotopen_device'].get('meta').get('measure_endtime')):
             logger.info("outside measure window, skipping data processing")
             return
+        else:
+            logger.info("within measure window, processing data")
     else:
         logger.info("measure window not set")
 
