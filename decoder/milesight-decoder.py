@@ -3,7 +3,7 @@ from requests.auth import HTTPBasicAuth
 import logging
 import paho.mqtt.client as mqtt
 import ssl
-import time
+#import time
 import json
 #from datetime import datetime
 
@@ -13,9 +13,11 @@ import logging
 import signal
 import sys
 import threading
-
+#from datetime import datetime, time
+import time
+from datetime import datetime
 #Milesight decoder
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 running = True
 
 #Only read local .env file for debug. remove when done and use OS environtment inside docker
@@ -44,6 +46,22 @@ def handle_signal(sig, frame):
     running = False
     sys.exit(0)
 
+def parse_time(t_str):
+    """Parsar 'HH:MM' eller 'HH.MM' till time-objekt."""
+    t_str = t_str.replace(".", ":")  # hantera '13.00'
+    return datetime.strptime(t_str, "%H:%M").time()
+
+def within_measure_window(start_str, end_str, now=None):
+    """Returnerar True om nuvarande tid är inom [start, end]."""
+    now = now or datetime.now().time()
+    start = parse_time(start_str)
+    end = parse_time(end_str)
+    
+    if start <= end:
+        return start <= now <= end
+    else:
+        # Hanterar intervall över midnatt, t.ex. 23:00 -> 02:00
+        return now >= start or now <= end
 
 
 def on_connect_iot(client, userdata, flags, reason_code, properties):
@@ -76,6 +94,7 @@ def create_device(device_mac):
         return device
 
     iot_devices = requests.get(f"{Config.IOTOPEN_BASEURL}/api/v2/devicex/{Config.IOTOPEN_INSTALLATION_ID}?mac_address={device_mac}", auth=login, timeout=10).json()
+    #print(iot_devices)
     for iot_device in iot_devices:
         iot_functions = requests.get(f'{Config.IOTOPEN_BASEURL}/api/v2/functionx/{Config.IOTOPEN_INSTALLATION_ID}?device_id={iot_device.get("id")}', auth=login, timeout=10).json()
         device={}
@@ -145,6 +164,15 @@ def decode_incomming(client, userdata, msg):
     changes += update_device_meta(device, "serial_number", str(device_info.get("device_sn")))
  #   print(f"visa device: {device}")
  
+    if device['iotopen_device'].get('meta').get('measure_starttime')!=None and device['iotopen_device'].get('meta').get('measure_endtime')!=None:
+        if not within_measure_window(device['iotopen_device'].get('meta').get('measure_starttime'), device['iotopen_device'].get('meta').get('measure_endtime')):
+            logger.info("outside measure window, skipping data processing")
+            return
+    else:
+        logger.info("measure window not set")
+
+#        print(f" measure_starttime {device['iotopen_device'].get('meta').get('measure_starttime')}")
+#        print(f" measure_endtime {device['iotopen_device'].get('meta').get('measure_endtime')}")
     if rawdevice.get("line_periodic_data")!=None:
         for line in rawdevice.get("line_periodic_data"):
             logger.debug(f'{line}')
