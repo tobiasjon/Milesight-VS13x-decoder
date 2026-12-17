@@ -17,7 +17,7 @@ import threading
 import time
 from datetime import datetime
 #Milesight decoder
-__version__ = "0.2.3"
+__version__ = "0.2.4"
 running = True
 
 #Only read local .env file for debug. remove when done and use OS environtment inside docker
@@ -41,10 +41,10 @@ def heartbeat():
         time.sleep(300)
 
 def handle_signal(sig, frame):
-    global running  # Add this line
-    logger.info("Shutdown signal received")
+    global running
+    logger.info(f"Shutdown signal received (signal={sig})")
     running = False
-    sys.exit(0)
+    # Ingen sys.exit() här – låt huvudloopen avsluta kontrollerat
 
 def parse_time(t_str):
     """Parsar 'HH:MM' eller 'HH.MM' till time-objekt."""
@@ -68,19 +68,32 @@ def on_connect_iot(client, userdata, flags, reason_code, properties):
     logger.info(f"Connected to IoT-Open: {Config.IOTOPEN_MQTT_HOST} with the user: {Config.IOTOPEN_MQTT_USERNAME}: result code {reason_code}")
     client.subscribe(f"{Config.IOTOPEN_CLIENT_ID}/+", qos=1)
 
-def on_disconnect_iot(client, userdata, reason_code, properties):
-    logger.warning(f"Disconnected: {reason_code}")
+def on_disconnect_iot(client, userdata, disconnect_flags, reason_code, properties):
+    # Om vi själva initierade en clean disconnect (t.ex. vid SIGTERM),
+    # reconnecta inte – låt processen avslutas snyggt.
+    if reason_code == 0:
+        logger.info("Clean disconnect, not reconnecting")
+        return
 
-    for attempt in range(3):
+    # Om broker skickade en DISCONNECT-paket (t.ex. session expired,
+    # server shutdown) kan vi fortfarande försöka reconnecta,
+    # men logga det tydligt så vi ser skillnad i loggen.
+    source = "broker" if disconnect_flags.is_disconnect_packet_from_server else "network/client"
+    logger.warning(f"Disconnected from {source}: {reason_code}")
+
+    # Försök reconnecta med backoff. Vi sover lite längre för varje
+    # försök så vi inte hamrar på brokern om den är nere.
+    delays = [2, 5, 10]
+    for attempt, delay in enumerate(delays, start=1):
         try:
             client.reconnect()
-            logger.info("Reconnected")
+            logger.info(f"Reconnected on attempt {attempt}")
             return
         except Exception as e:
-            logger.warning(f"Reconnect attempt {attempt+1} failed: {e}")
-            time.sleep(2)
+            logger.warning(f"Reconnect attempt {attempt} failed: {e}")
+            time.sleep(delay)
 
-    logger.error("Reconnect failed, exiting so container can restart")
+    logger.error("Reconnect failed after 3 attempts, exiting so container can restart")
     os._exit(1)
 
 # find device from cache
@@ -300,12 +313,18 @@ def main():
 
     client_iot.loop_start()
 
-    #Start heartbeat
-    #threading.Thread(target=heartbeat, daemon=True).start()
-
     logger.info('Starting loop')
-    while True:
-        time.sleep(0.1)
+    try:
+        while running:
+            time.sleep(0.1)
+    finally:
+        logger.info("Disconnecting MQTT client cleanly")
+        try:
+            client_iot.disconnect()
+            client_iot.loop_stop()
+        except Exception as e:
+            logger.warning(f"Error during clean disconnect: {e}")
+        logger.info("Shutdown complete")
  
 
 #Running
