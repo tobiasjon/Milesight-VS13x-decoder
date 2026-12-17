@@ -4,7 +4,7 @@ This is Milesight decoder/reformater for vs133 and vs135 Milesight sensors conne
 The sensors need to be configured to send the data to IoT-Open with MQTT protocol. 
 This decoder will transform incomming MQTT data from the sensors and create Functions and Devices for each sensor as well as resending the data the the topic_read names.
 
-Today it supports only Linecross counting. I will add child counter as well as zones in comming versions.
+Today it supports only Linecross counting.
 
 ## License
 This project is licensed under the MIT License.

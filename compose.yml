@@ -1,5 +1,5 @@
 services:
-    z2m_converter:
+    milesight_decoder:
         build: ./decoder
         container_name: ${DECODER_NAME:-milesight_decoder}
         restart: unless-stopped
